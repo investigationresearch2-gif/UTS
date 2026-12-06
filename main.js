@@ -1,48 +1,138 @@
+"use strict";
 
-function revealMore() {
-    const description = document.querySelector(".description");
-    const startButton = document.querySelector(".start");
+const navigationStatus = document.querySelector("#navigation-status");
+let pendingNavigation;
 
-    // Hide the START button
-    startButton.style.display = "none";
-
-    // Display documentation
-    description.innerHTML = `
-
-        <h3>TECHNOLOGIES USED</h3>
-        <ul>
-            <li>HTML - Structure of the website</li>
-            <li>CSS - Design and layout</li>
-            <li>JavaScript - Website functionality</li>
-        </ul>
-
-        <h3>PROJECT FEATURES</h3>
-        <p>
-            This project demonstrates the use of HTML, CSS,
-            and JavaScript to create an interactive website.
-        </p>
-
-        <h3>WEBSITES USED</h3>
-        <ul>
-            <li><a href="https://uiverse.io/" target="_blank">Uiverse</a> - For choosing designs like buttons</li>
-            <li><a href="https://chatgpt.com/" target="_blank">ChatGPT</a> - For guidance and assistance</li>
-            <li><a href="https://colorhunt.co/" target="_blank">Color Hunt</a> - For choosing colors</li>
-            <li><a href="https://github.com/" target="_blank">GitHub</a> - For uploading this website</li>
-        </ul>
-
-        <h3>APPS USED</h3>
-        <ul>
-            <li><strong>Visual Studio Code</strong> - For writing and editing code</li>
-            <li><strong>Edge</strong> - For testing and debugging the website</li>
-            <li><strong>Canva</strong> - For creating images and graphics</li>
-            <li><strong>ChatGPT</strong> - For assistance in grammar</li>
-            <li><strong>Pinterest</strong> - For inspiration and ideas</li>
-        </ul>
-
-        <button onclick="goNext()">NEXT</button>
-    `;
+function clearNavigationFeedback() {
+  pendingNavigation = undefined;
+  document.documentElement.removeAttribute("data-navigating");
+  if (navigationStatus) {
+    navigationStatus.textContent = "";
+  }
 }
 
-function goNext() {
-    window.location.href = "pic.html";
+document.addEventListener("click", (event) => {
+  if (
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    !(event.target instanceof Element)
+  ) {
+    return;
+  }
+
+  const link = event.target.closest("a[data-navigation][href]");
+  if (!link || link.hasAttribute("download") || (link.target && link.target !== "_self")) {
+    return;
+  }
+
+  const destination = new URL(link.href);
+  const current = new URL(window.location.href);
+  const localFile = current.protocol === "file:" && destination.protocol === "file:";
+  const ownSite = /^https?:$/.test(current.protocol) && destination.origin === current.origin;
+  const sameDocument = destination.pathname === current.pathname && destination.search === current.search;
+
+  if ((!localFile && !ownSite) || sameDocument) {
+    return;
+  }
+
+  pendingNavigation = { url: destination.href };
+  document.documentElement.setAttribute("data-navigating", "");
+  if (navigationStatus) {
+    navigationStatus.textContent = "Loading page…";
+  }
+});
+
+window.navigation?.addEventListener("navigate", (event) => {
+  const pending = pendingNavigation;
+  if (pending?.url === event.destination.url) {
+    event.signal.addEventListener("abort", () => {
+      if (pendingNavigation === pending) {
+        clearNavigationFeedback();
+      }
+    }, { once: true });
+  }
+});
+
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) {
+    clearNavigationFeedback();
+  }
+});
+
+for (const frame of document.querySelectorAll(".media-frame")) {
+  const image = frame.querySelector("img");
+  const status = frame.querySelector(".media-status");
+
+  if (!image) {
+    continue;
+  }
+
+  const updateImageState = () => {
+    const loaded = image.naturalWidth > 0;
+    frame.dataset.state = loaded ? "loaded" : "error";
+    if (status) {
+      status.textContent = loaded ? "" : "This image could not load.";
+    }
+  };
+
+  image.addEventListener("load", updateImageState);
+  image.addEventListener("error", updateImageState);
+
+  if (image.complete) {
+    updateImageState();
+  } else {
+    frame.dataset.state = "loading";
+  }
+}
+
+function prefetchGallery() {
+  const galleryLink = document.querySelector("a[data-prefetch][href]");
+  const connection = navigator.connection;
+
+  // Leave bandwidth available for the current page and respect data-saving mode.
+  if (
+    !galleryLink ||
+    !/^https?:$/.test(window.location.protocol) ||
+    !navigator.onLine ||
+    document.visibilityState !== "visible" ||
+    document.documentElement.hasAttribute("data-navigating") ||
+    !connection ||
+    connection.saveData ||
+    connection.effectiveType !== "4g" ||
+    (connection.downlink > 0 && connection.downlink < 1.5) ||
+    connection.rtt > 350 ||
+    window.matchMedia("(prefers-reduced-data: reduce)").matches
+  ) {
+    return;
+  }
+
+  const prefetch = document.createElement("link");
+  if (!prefetch.relList?.supports?.("prefetch")) {
+    return;
+  }
+
+  const destination = new URL(galleryLink.href);
+  if (destination.origin === window.location.origin) {
+    prefetch.rel = "prefetch";
+    prefetch.href = destination.href;
+    document.head.append(prefetch);
+  }
+}
+
+function schedulePrefetch() {
+  if (typeof window.requestIdleCallback === "function") {
+    window.requestIdleCallback(prefetchGallery);
+  } else {
+    prefetchGallery();
+  }
+}
+
+if (document.readyState === "complete") {
+  schedulePrefetch();
+} else {
+  window.addEventListener("load", schedulePrefetch, { once: true });
 }
